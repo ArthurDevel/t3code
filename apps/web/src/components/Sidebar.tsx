@@ -223,6 +223,7 @@ import {
   resolveScopedNewThreadProjectRef,
   shouldNavigateAfterThreadPark,
   planFolderPinMove,
+  withPinPlacementMenuItems,
   sidebarListItemId,
   sidebarThreadKeyAtY,
   useSnoozeWakeClock,
@@ -411,6 +412,9 @@ const EMPTY_DRAFT_IDS: readonly DraftId[] = [];
 const REVEAL_ROW_CLASS_NAME =
   "flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-left text-sm text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground aria-disabled:cursor-default";
 const SETTLED_SHELF_EXPANDED_KEY = "t3code:sidebar:settled-expanded";
+// Fork: threads pinned above every project folder. Kept on this device only.
+const PINNED_TO_TOP_KEY = "t3code:fork:sidebar:pinned-to-top";
+const PinnedToTopSchema = Schema.Array(Schema.String);
 const SNOOZED_SHELF_EXPANDED_KEY = "t3code:sidebar:snoozed-expanded";
 const WORKING_SHELF_EXPANDED_KEY = "t3code:sidebar:working-expanded";
 
@@ -536,6 +540,8 @@ function useSidebarThreads(input: {
   readonly folderGroups: readonly SidebarProjectSnapshot[] | null;
   // Keeps folders with no active threads, so a project the user filtered to or pinned can start one.
   readonly keepEmptyFolders: (group: SidebarProjectSnapshot) => boolean;
+  /** Fork: pins that stay in the Pinned section instead of their project folder. */
+  readonly pinnedToTopKeys: ReadonlySet<string>;
 }) {
   const {
     projectScopeKey,
@@ -549,6 +555,7 @@ function useSidebarThreads(input: {
     departingThreadKey,
     folderGroups,
     keepEmptyFolders: keepEmpty,
+    pinnedToTopKeys,
   } = input;
   const shelfRouteThreadKey = routeRowThreadKey === departingThreadKey ? null : routeRowThreadKey;
   // Folders already separate the work, so boring mode has no Working shelf.
@@ -642,7 +649,14 @@ function useSidebarThreads(input: {
   const groupedFolders =
     folderGroups === null
       ? null
-      : groupSidebarThreadsByProject(folderGroups, [...pinnedThreads, ...activeThreads], keepEmpty);
+      : groupSidebarThreadsByProject(
+          folderGroups,
+          [
+            ...pinnedThreads.filter((thread) => !pinnedToTopKeys.has(threadShellKey(thread))),
+            ...activeThreads,
+          ],
+          keepEmpty,
+        );
   // Pins with no folder (their project is filtered out) stay in the Pinned section on top.
   const folderedPinnedKeys = new Set(
     groupedFolders?.flatMap((folder) =>
@@ -1470,6 +1484,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     },
   );
 
+  const [pinnedToTop, setPinnedToTop] = useLocalStorage(
+    PINNED_TO_TOP_KEY,
+    [] as ReadonlyArray<string>,
+    PinnedToTopSchema,
+  );
+  const pinnedToTopKeys = new Set(pinnedToTop);
+  const setThreadPinnedToTop = (threadKey: string, toTop: boolean) =>
+    setPinnedToTop((current) =>
+      toTop
+        ? current.includes(threadKey)
+          ? current
+          : [...current, threadKey]
+        : current.filter((key) => key !== threadKey),
+    );
   const {
     pinnedThreads,
     draggableThreadKeys,
@@ -1526,6 +1554,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       : null,
     keepEmptyFolders: (group) =>
       scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
+    pinnedToTopKeys,
   });
 
   const setThreadGroups = useSetThreadGroups();
@@ -3479,49 +3508,55 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         const wasPoppedOut = isThreadPoppedOut(threadRef);
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
-            buildSidebarThreadMenuItems(
-              {
-                canOperate: readEnvironmentScope(
-                  threadRef.environmentId,
-                  AuthOrchestrationOperateScope,
-                ),
-                canTriage: threadTriagePermitted(threadRef.environmentId),
-                ...(readEnvironmentThreadGroupsEnabled(thread.environmentId)
-                  ? { grouped: !!thread.group }
-                  : {}),
-                branch: thread.branch ?? null,
-                isPinned,
-                isSettled,
-                isSnoozed,
-                canSnoozeNow: canSnooze(thread, { now: new Date().toISOString() }),
-                isRegeneratingTitle,
-                isRunning: !threadRuntimeCanArchive(thread.runtime),
-                hasCompletedRun: canMarkLatestRunUnread(thread.latestRun, thread.source),
-                canShareWithGuest: appAtomRegistry.get(
-                  canShareWithGuestAtom(threadRef.environmentId),
-                ),
-                canMoveWorkspace: canMoveThreadWorkspace(thread),
-                canContinueElsewhere:
-                  threadCanStartHandoff(thread.handoff) &&
-                  readCanMoveThreads(threadRef.environmentId),
-                canTurnIntoProject: canTurnThreadIntoProject(threadRef),
-                canRename: !fromSearch,
-                // With Labs off, an open window still offers its way back.
-                canPopout: threadPopoutsSupported && (threadPopoutWindowsEnabled || wasPoppedOut),
-                isPoppedOut: wasPoppedOut,
-                ...(threadKey === routeThreadKey
-                  ? { shortcutLabel: (command) => shortcutLabelForCommand(keybindings, command) }
-                  : {}),
-                supports: {
-                  settlement: configLoaded,
-                  snooze: configLoaded,
-                  pinning: configLoaded,
-                  titleRegeneration: configLoaded,
+            withPinPlacementMenuItems(
+              buildSidebarThreadMenuItems(
+                {
+                  canOperate: readEnvironmentScope(
+                    threadRef.environmentId,
+                    AuthOrchestrationOperateScope,
+                  ),
+                  canTriage: threadTriagePermitted(threadRef.environmentId),
+                  ...(readEnvironmentThreadGroupsEnabled(thread.environmentId)
+                    ? { grouped: !!thread.group }
+                    : {}),
+                  branch: thread.branch ?? null,
+                  isPinned,
+                  isSettled,
+                  isSnoozed,
+                  canSnoozeNow: canSnooze(thread, { now: new Date().toISOString() }),
+                  isRegeneratingTitle,
+                  isRunning: !threadRuntimeCanArchive(thread.runtime),
+                  hasCompletedRun: canMarkLatestRunUnread(thread.latestRun, thread.source),
+                  canShareWithGuest: appAtomRegistry.get(
+                    canShareWithGuestAtom(threadRef.environmentId),
+                  ),
+                  canMoveWorkspace: canMoveThreadWorkspace(thread),
+                  canContinueElsewhere:
+                    threadCanStartHandoff(thread.handoff) &&
+                    readCanMoveThreads(threadRef.environmentId),
+                  canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+                  canRename: !fromSearch,
+                  // With Labs off, an open window still offers its way back.
+                  canPopout: threadPopoutsSupported && (threadPopoutWindowsEnabled || wasPoppedOut),
+                  isPoppedOut: wasPoppedOut,
+                  ...(threadKey === routeThreadKey
+                    ? { shortcutLabel: (command) => shortcutLabelForCommand(keybindings, command) }
+                    : {}),
+                  supports: {
+                    settlement: configLoaded,
+                    snooze: configLoaded,
+                    pinning: configLoaded,
+                    titleRegeneration: configLoaded,
+                  },
+                  snoozePresets,
+                  confirmsDelete: confirmThreadDelete,
                 },
-                snoozePresets,
-                confirmsDelete: confirmThreadDelete,
+                messages,
+              ),
+              {
+                pinnedToTop: pinnedToTopKeys.has(threadKey),
+                labels: { top: gt`Pin to top`, project: gt`Pin to project` },
               },
-              messages,
             ),
             position,
             source,
@@ -3569,7 +3604,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             attemptUnsnooze(threadRef);
             return;
           case "pin":
-            attemptPin(threadRef);
+          case "pin-top":
+          case "pin-project":
+            setThreadPinnedToTop(threadKey, clicked.value === "pin-top");
+            if (!isPinned) attemptPin(threadRef);
             return;
           case "unpin":
             attemptUnpin(threadRef);
@@ -4220,6 +4258,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           pinningSupported={serverConfigs.has(thread.environmentId)}
                           multiplePullRequestsSupported={serverConfigs.has(thread.environmentId)}
                           isPinned={thread.pinnedAt != null}
+                          pinnedToTop={projectFolders !== null && pinnedToTopKeys.has(threadKey)}
                           dropVerb={
                             dragState?.activeKey === threadKey
                               ? resolveSidebarDropVerb(dragState.activeSection, dragTargetSection)

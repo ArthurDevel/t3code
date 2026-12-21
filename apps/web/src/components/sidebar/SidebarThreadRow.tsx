@@ -903,6 +903,8 @@ type SidebarThreadRowProps = {
   pinningSupported: boolean;
   multiplePullRequestsSupported: boolean;
   isPinned: boolean;
+  /** Fork: pinned above every project folder, on this device. */
+  pinnedToTop?: boolean;
   sortable?: SortableThreadRowBag | undefined;
   dropVerb: SidebarDropVerb | null;
   dragOverPinned: boolean;
@@ -1530,7 +1532,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       >
         <PinIcon
           aria-hidden
-          className="size-3 shrink-0 group-hover/unpin:hidden group-focus-visible/unpin:hidden"
+          className={cn(
+            "size-3 shrink-0 group-hover/unpin:hidden group-focus-visible/unpin:hidden",
+            props.pinnedToTop && "text-primary",
+          )}
         />
         <PinOffIcon
           aria-hidden
@@ -1541,7 +1546,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       <PinIcon
         aria-label={gt`Pinned`}
         role="img"
-        className="size-3 shrink-0 text-muted-foreground/65"
+        className={cn(
+          "size-3 shrink-0 text-muted-foreground/65",
+          props.pinnedToTop && "text-primary",
+        )}
       />
     )
   ) : null;
@@ -2000,6 +2008,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               </span>
             )}
             {outline ? projectFavicon : null}
+            {/* Fork: folder rows show the pin in front of the name. */}
+            {inFolder ? pinIndicator : null}
             {draftIndicator}
             {title}
             {outline ? (
@@ -2010,7 +2020,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             ) : multiline ? (
               titleLineItems
             ) : null}
-            {pinIndicator}
+            {inFolder ? null : pinIndicator}
             {hostPressureIcon}
             {multiline || !shows("terminals") ? null : terminalStatusIcon}
             {multiline || !shows("issues") ? null : issueBadge}

@@ -572,6 +572,28 @@ export function planSidebarGroupMove(input: {
 }
 
 /**
+ * Fork: the sidebar menu offers both pin places. An unpinned thread gets Pin to top and Pin to
+ * project; a pinned one gets the other place and Unpin.
+ */
+export function withPinPlacementMenuItems<Id extends string>(
+  items: ReadonlyArray<ContextMenuItem<Id | "pin-top" | "pin-project">>,
+  input: {
+    readonly pinnedToTop: boolean;
+    readonly labels: { readonly top: string; readonly project: string };
+  },
+): ReadonlyArray<ContextMenuItem<Id | "pin-top" | "pin-project">> {
+  const top = { id: "pin-top" as const, label: input.labels.top, icon: "pin" };
+  const project = { id: "pin-project" as const, label: input.labels.project, icon: "pin" };
+  return items.flatMap((item) => {
+    if (item.id !== "pin" && item.id !== "unpin") return [item];
+    const { separatorBefore, ...rest } = item;
+    const lead = separatorBefore ? { separatorBefore } : {};
+    if (item.id === "pin") return [{ ...top, ...lead }, project];
+    return [{ ...(input.pinnedToTop ? project : top), ...lead }, rest];
+  });
+}
+
+/**
  * Fork: the pin key writes that move `activeKey` before or after `targetKey` among one project
  * folder's pins. `pinnedKeys` are the folder's pins in their current order. Null when nothing moves.
  */
