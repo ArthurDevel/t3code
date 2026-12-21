@@ -3,10 +3,11 @@ import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentPresentationWithProviders as EnvironmentPresentation } from "@t3tools/client-runtime/state/presentation";
 import { refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
 import type { EnvironmentId, ServerProviderUsageWindow } from "@t3tools/contracts";
+import { resetCountdown } from "@t3tools/shared/usageLimits";
 import { formatResetsIn } from "@t3tools/shared/usageLimitsCopy";
 import { useGT, useMessages } from "gt-react";
 import * as Schema from "effect/Schema";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -125,11 +126,14 @@ export function SidebarUsageLimits() {
   const [refreshing, setRefreshing] = useState(false);
   const [checkedAt, setCheckedAt] = useState<number | null>(null);
 
-  const refresh = useStableCallback(async (automatic: boolean) => {
+  // `only` limits the refresh to some machines, such as ones whose shown window just reset.
+  const refresh = useStableCallback(async (automatic: boolean, only?: ReadonlySet<string>) => {
     setRefreshing(true);
     await Promise.allSettled(
       Array.from(presentations, ([environmentId, presentation]) =>
-        presentation.connection.phase === "connected" && presentation.serverConfig !== null
+        presentation.connection.phase === "connected" &&
+        presentation.serverConfig !== null &&
+        (only === undefined || only.has(environmentId))
           ? refreshUsageLimits(
               environmentId,
               () =>
@@ -172,7 +176,29 @@ export function SidebarUsageLimits() {
       id: id as EnvironmentId,
       label: presentation.entry.target.label,
       line: resolveLine(presentation, DRIVER[provider], windowKind, copy),
+    }))
+    .map((entry) => ({
+      ...entry,
+      // The reading is from before the window reset, so its percentage is out of date.
+      justReset:
+        entry.line.kind === "window" && resetCountdown(entry.line.window, now)?.kind === "now",
     }));
+  // Each reset is fetched again once, so a machine that keeps the old reading cannot loop.
+  const resetKeys = lines.flatMap((entry) =>
+    entry.justReset && entry.line.kind === "window"
+      ? [`${entry.id}\u0000${entry.line.window.id}\u0000${entry.line.window.resetsAt ?? ""}`]
+      : [],
+  );
+  const resetKey = resetKeys.join("\n");
+  const fetchedResetsRef = useRef(new Set<string>());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches a machine's limits again as soon as its shown window passes its reset time
+  useEffect(() => {
+    if (resetKey === "") return;
+    const keys = resetKey.split("\n").filter((key) => !fetchedResetsRef.current.has(key));
+    if (keys.length === 0) return;
+    for (const key of keys) fetchedResetsRef.current.add(key);
+    void refresh(false, new Set(keys.map((key) => key.split("\u0000")[0]!)));
+  }, [resetKey, refresh]);
 
   return (
     <div
@@ -215,18 +241,20 @@ export function SidebarUsageLimits() {
                 : `${minutesAgo}m`}
         </button>
       </div>
-      {lines.map(({ id, label, line }) => (
+      {lines.map(({ id, label, line, justReset }) => (
         <div key={id} className="flex items-baseline gap-2 py-0.5">
           <span className="min-w-0 flex-1 truncate">{label}</span>
           {line.kind === "window" ? (
             <>
               <span className="shrink-0 text-3xs text-muted-foreground">
-                {formatResetsIn(line.window, now, messages) ?? ""}
+                {justReset ? gt`just reset` : (formatResetsIn(line.window, now, messages) ?? "")}
               </span>
               <span
                 className={cn(
                   "w-9 shrink-0 text-right font-mono font-semibold",
-                  percentClassName(line.window.usedPercent),
+                  justReset
+                    ? "text-muted-foreground/60"
+                    : percentClassName(line.window.usedPercent),
                 )}
               >
                 {Math.round(line.window.usedPercent)}%
