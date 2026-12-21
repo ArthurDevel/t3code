@@ -222,6 +222,7 @@ import {
   shouldCreateNewThreadInCurrentProject,
   resolveScopedNewThreadProjectRef,
   shouldNavigateAfterThreadPark,
+  planFolderPinMove,
   sidebarListItemId,
   sidebarThreadKeyAtY,
   useSnoozeWakeClock,
@@ -637,17 +638,33 @@ function useSidebarThreads(input: {
     visibleSnoozedThreads,
     visibleWorkingThreads,
   } = shelves;
-  const projectFolders =
+  // Fork: pins live at the top of their own project folder, in pin order, above the active rows.
+  const groupedFolders =
     folderGroups === null
       ? null
-      : groupSidebarThreadsByProject(folderGroups, activeThreads, keepEmpty).map((folder) => {
+      : groupSidebarThreadsByProject(folderGroups, [...pinnedThreads, ...activeThreads], keepEmpty);
+  // Pins with no folder (their project is filtered out) stay in the Pinned section on top.
+  const folderedPinnedKeys = new Set(
+    groupedFolders?.flatMap((folder) =>
+      folder.threads.filter((thread) => thread.pinnedAt != null).map(threadShellKey),
+    ),
+  );
+  const topPinnedThreads =
+    folderedPinnedKeys.size === 0
+      ? pinnedThreads
+      : pinnedThreads.filter((thread) => !folderedPinnedKeys.has(threadShellKey(thread)));
+  const projectFolders =
+    groupedFolders === null
+      ? null
+      : groupedFolders.map((folder) => {
           const collapsed = !resolveProjectExpanded(
             projectExpandedById,
             sidebarFolderExpansionKeys(folder.group),
           );
           const showAll = !collapsed && showAllFolderKeys.has(folder.group.projectKey);
-          // A closed folder previews nothing; either way the open thread stays listed.
-          const previewCount = collapsed ? 0 : PROJECT_FOLDER_PREVIEW_COUNT;
+          const pinnedCount = folder.threads.filter((thread) => thread.pinnedAt != null).length;
+          // A closed folder previews nothing; either way the open thread stays listed. Pins always show.
+          const previewCount = collapsed ? 0 : pinnedCount + PROJECT_FOLDER_PREVIEW_COUNT;
           const tail = folder.threads.slice(previewCount);
           const hidden = tail.filter((thread) => threadShellKey(thread) !== routeRowThreadKey);
           const listsAll = showAll || hidden.length === 0;
@@ -665,7 +682,7 @@ function useSidebarThreads(input: {
           };
         });
   const orderedThreads = [
-    ...pinnedThreads,
+    ...topPinnedThreads,
     ...(projectFolders === null
       ? activeThreads
       : projectFolders.flatMap((folder) => folder.threads)),
@@ -714,6 +731,7 @@ function useSidebarThreads(input: {
     workingShelfExpanded,
     toggleWorkingShelf: () => setWorkingShelfExpanded((value) => !value),
     projectFolders,
+    folderedPinnedKeys,
     toggleProjectFolder: (group: SidebarProjectSnapshot) => {
       const keys = sidebarFolderExpansionKeys(group);
       setProjectExpanded(keys, !resolveProjectExpanded(projectExpandedById, keys));
@@ -1186,6 +1204,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const dragSensorRef = useRef<SidebarPointerSensor | null>(null);
   const contextDragKeyRef = useRef<string | null>(null);
   const folderMoveRowRef = useRef<HTMLElement | null>(null);
+  const pinMoveRowRef = useRef<HTMLElement | null>(null);
   const dragScrollRef = useRef<{
     readonly viewport: Element;
     readonly top: number;
@@ -1476,6 +1495,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     workingShelfExpanded,
     toggleWorkingShelf,
     projectFolders,
+    folderedPinnedKeys,
     toggleProjectFolder,
     toggleProjectFolderShowAll,
     renderedSettledThreads,
@@ -2059,6 +2079,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     dragScrollRef.current = null;
     endThreadContextDrag();
     showFolderMoveTarget(null);
+    showPinMoveTarget(null);
     if (started) {
       listMotionRef.current?.release(scroll && !scroll.outside ? scroll.labelHeight : 0);
       setDragState(null);
@@ -2128,6 +2149,73 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     row?.setAttribute("data-thread-move-over", "");
     folderMoveRowRef.current = row;
   };
+  // Fork: a pinned row dragged onto another pin of its own folder takes that place.
+  const resolvePinMove = (point: { x: number; y: number }) => {
+    const key = contextDragKeyRef.current;
+    const thread = key === null ? undefined : threadByKeyRef.current.get(key);
+    if (key === null || thread?.pinnedAt == null || contextDragThreads().length !== 1) return null;
+    const folder = projectFoldersRef.current?.find((candidate) =>
+      candidate.threads.some((member) => threadShellKey(member) === key),
+    );
+    const row = document
+      .elementFromPoint(point.x, point.y)
+      ?.closest<HTMLElement>("[data-thread-item]");
+    const targetKey = row?.dataset.threadItem;
+    if (!folder || !row || targetKey === undefined) return null;
+    const pins = folder.threads.filter((member) => member.pinnedAt != null);
+    const pinnedKeys = pins.map(threadShellKey);
+    if (!pinnedKeys.includes(targetKey)) return null;
+    const bounds = row.getBoundingClientRect();
+    const place: "before" | "after" = point.y < bounds.top + bounds.height / 2 ? "before" : "after";
+    const assignments = planFolderPinMove({
+      pinnedKeys,
+      activeKey: key,
+      targetKey,
+      place,
+      keysById: new Map(pins.map((pin) => [threadShellKey(pin), pin.pinOrderKey ?? null])),
+    });
+    return assignments && { row, place, thread, assignments };
+  };
+  const showPinMoveTarget = (target: { row: HTMLElement; place: "before" | "after" } | null) => {
+    const previous = pinMoveRowRef.current;
+    if (previous && previous !== target?.row) previous.style.boxShadow = "";
+    pinMoveRowRef.current = target?.row ?? null;
+    if (target)
+      target.row.style.boxShadow =
+        target.place === "before"
+          ? "inset 0 2px 0 0 var(--primary)"
+          : "inset 0 -2px 0 0 var(--primary)";
+  };
+  const dropPinMove = (move: NonNullable<ReturnType<typeof resolvePinMove>>) => {
+    const threads = move.assignments.flatMap(({ id }) => {
+      const thread = threadByKeyRef.current.get(id);
+      return thread ? [thread] : [];
+    });
+    if (!checkThreadOperations(threads, undefined, messages)) return;
+    void (async () => {
+      for (const { id, orderKey } of move.assignments) {
+        const thread = threadByKeyRef.current.get(id);
+        if (thread === undefined) continue;
+        const result = await reorderPinnedThread(
+          scopeThreadRef(thread.environmentId, thread.id),
+          orderKey,
+        );
+        if (result._tag === "Success") continue;
+        if (!isAtomCommandInterrupted(result)) {
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: gt`Failed to reorder pinned threads`,
+              description:
+                thrownErrorMessage(squashAtomCommandFailure(result), messages) ??
+                gt`An error occurred.`,
+            }),
+          );
+        }
+        return;
+      }
+    })();
+  };
   const pointerOutsideThreadList = (point: { x: number; y: number }) => {
     // Search results replace the thread list, so only one of them is mounted.
     const bounds = (threadListRef.current ?? searchResultsListRef.current)?.getBoundingClientRect();
@@ -2155,10 +2243,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     else updateDragState();
     const folderMove = contextDrag ? null : resolveFolderMove(point);
     showFolderMoveTarget(folderMove?.row ?? null);
+    const pinMove = contextDrag || folderMove !== null ? null : resolvePinMove(point);
+    showPinMoveTarget(pinMove);
     if (!contextDrag) {
       if (scroll?.outside) {
         scroll.outside = false;
         scroll.viewport.scrollTop = scroll.top + scroll.labelHeight;
+      }
+      if (pinMove !== null) {
+        moveThreadContextDragGhost(point, {
+          title: pinMove.thread.title.trim() || gt`Thread`,
+          count: 1,
+        });
+        return true;
       }
       if (folderMove === null) {
         endThreadContextDrag();
@@ -2182,6 +2279,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     return true;
   };
   const dropThreadContextDrag = (point: { x: number; y: number }) => {
+    const pinMove = pointerOutsideThreadList(point) ? null : resolvePinMove(point);
+    showPinMoveTarget(null);
+    if (pinMove) {
+      dropPinMove(pinMove);
+      return true;
+    }
     const folderMove = resolveFolderMove(point);
     if (folderMove) {
       const { thread, projectId } = folderMove;
@@ -2208,6 +2311,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
   const dndSensors = useSensors(useSensor(SidebarPointerSensor, pointerSensorOptions));
   const sectionByThreadKeyRef = useRef(sectionByThreadKey);
+  const projectFoldersRef = useRef(projectFolders);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes committed list data to refs read by stable drag and sweep callbacks
   useLayoutEffect(() => {
     projectGroupsRef.current = projectGroups;
@@ -2216,6 +2320,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     settledThreadKeysRef.current = settledThreadKeys;
     snoozedThreadKeysRef.current = snoozedThreadKeys;
     sectionByThreadKeyRef.current = sectionByThreadKey;
+    projectFoldersRef.current = projectFolders;
   });
   const startActionSweep = useStableCallback(
     (threadRef: ScopedThreadRef, action: SidebarSweepAction, event: PointerEvent) => {
@@ -4280,8 +4385,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         continue;
                       }
                       if (item.kind === "thread") {
-                        // Folders draw active rows in their own place below.
-                        if (projectFolders !== null && item.section === "active") continue;
+                        // Folders draw active rows, and pins of their project, in their own place below.
+                        if (
+                          projectFolders !== null &&
+                          (item.section === "active" || folderedPinnedKeys.has(item.key))
+                        )
+                          continue;
                         if (!item.hidden)
                           items.push(renderThreadRow(threadByKey.get(item.key)!, item.section));
                         continue;
@@ -4305,7 +4414,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             />,
                           );
                           for (const thread of folder.threads) {
-                            items.push(renderThreadRow(thread, "active", folderRow));
+                            items.push(
+                              renderThreadRow(
+                                thread,
+                                thread.pinnedAt != null ? "pinned" : "active",
+                                folderRow,
+                              ),
+                            );
                           }
                           if (showMore || folder.canShowLess) {
                             items.push(
