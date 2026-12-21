@@ -38,6 +38,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-settled";
 import {
   activeOrderKeyAt,
+  generateSpreadPinOrderKeys,
   getThreadSortTimestamp,
   pinOrderKeyBetween,
   planPinnedReorder,
@@ -567,6 +568,33 @@ export function planSidebarGroupMove(input: {
   if (!target.bounds || members.some((key) => !input.reorderableKeys.has(key))) return null;
   const keys = orderKeysWithin(target.bounds, input.keysById, members.length, target.section);
   return keys && keys.map((orderKey, index) => ({ id: members[index]!, orderKey }));
+}
+
+/**
+ * Fork: the pin key writes that move `activeKey` before or after `targetKey` among one project
+ * folder's pins. `pinnedKeys` are the folder's pins in their current order. Null when nothing moves.
+ */
+export function planFolderPinMove(input: {
+  readonly pinnedKeys: readonly string[];
+  readonly activeKey: string;
+  readonly targetKey: string;
+  readonly place: "before" | "after";
+  readonly keysById: ReadonlyMap<string, string | null | undefined>;
+}): ReadonlyArray<{ readonly id: string; readonly orderKey: string }> | null {
+  const { pinnedKeys, activeKey, targetKey } = input;
+  if (activeKey === targetKey || !pinnedKeys.includes(activeKey)) return null;
+  const rest = pinnedKeys.filter((key) => key !== activeKey);
+  const at = rest.indexOf(targetKey);
+  if (at < 0) return null;
+  const order = rest.toSpliced(at + (input.place === "after" ? 1 : 0), 0, activeKey);
+  if (order.every((key, index) => key === pinnedKeys[index])) return null;
+  const index = order.indexOf(activeKey);
+  const bounds = { before: order[index - 1] ?? null, after: order[index + 1] ?? null };
+  const single = orderKeysWithin(bounds, input.keysById, 1, "pinned");
+  if (single) return [{ id: activeKey, orderKey: single[0]! }];
+  // A neighbour has no stored key or the keys leave no room: key the whole folder in its new order.
+  const keys = generateSpreadPinOrderKeys(order.length);
+  return order.map((id, position) => ({ id, orderKey: keys[position]! }));
 }
 
 export function planSidebarThreadDrop(input: {
