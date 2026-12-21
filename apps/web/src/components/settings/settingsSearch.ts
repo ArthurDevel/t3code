@@ -562,7 +562,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "boring-sidebar",
-    title: msg("Boring sidebar (group by project)"),
+    title: msg("Boring sidebar: Arthur's version"),
     to: "/settings/labs",
     searchTerms: [msg("beta folders project tree classic sidebar")],
   },
