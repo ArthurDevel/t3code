@@ -149,6 +149,7 @@ import { resolveThreadActionProjectRef, startNewThreadFromContext } from "../lib
 import { useClientSettings } from "../hooks/useSettings";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../hooks/useLocalStorage";
+import { SidebarUsageLimits } from "./sidebar/SidebarUsageLimits";
 import {
   useEnvironmentIdentities,
   useConnectedEnvironmentIds,
@@ -3875,6 +3876,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   return (
     <SidebarFolderDrop>
       <SidebarChromeHeader isElectron={isElectron} />
+      <SidebarUsageLimits />
       <SidebarContent
         ref={sidebarContentRef}
         className={cn(
