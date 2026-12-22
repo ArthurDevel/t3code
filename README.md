@@ -22,10 +22,18 @@ This branch is the official v0.1.17 release plus a few sidebar changes.
 
 ## Build the desktop app (macOS)
 
-The system pnpm is too old. This uses the Node and pnpm that ship with Vite+, plus Rust from `~/.cargo`:
+You need Node 26.14.0 and pnpm 12.26.0, the versions pinned in `package.json`, plus Rust. [Vite+](https://viteplus.dev/guide/) installs the pinned Node and pnpm for you.
+
+If `node --version` or `pnpm --version` print something else, put Vite+'s versions first in your PATH:
 
 ```sh
-export PATH="$HOME/.local/share/vite-plus/js_runtime/node/26.14.0/bin:$HOME/.local/share/vite-plus/fallback-bin:$HOME/.local/share/vite-plus/bin:$HOME/.cargo/bin:$PATH"
+export PATH="$HOME/.local/share/vite-plus/js_runtime/node/26.14.0/bin:$HOME/.local/share/vite-plus/fallback-bin:$HOME/.local/share/vite-plus/bin:$PATH"
+```
+
+Then build:
+
+```sh
+vp i
 rm -rf release
 node scripts/build-desktop-artifact.ts --platform mac --target dmg --build-version 0.1.17
 open release
