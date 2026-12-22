@@ -1,6 +1,6 @@
-# Arthur's fork of T3 Code
+# My fork of T3 Code
 
-This is Arthur's personal fork of T3 Code. It isn't the official app. For the full README, docs and downloads, see the original repo: [pingdotgg/t3code](https://github.com/pingdotgg/t3code).
+This is my personal fork of T3 Code. It isn't the official app. For the full README, docs and downloads, see the original repo: [pingdotgg/t3code](https://github.com/pingdotgg/t3code).
 
 This branch is the official v0.1.17 release plus a few sidebar changes.
 
